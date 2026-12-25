@@ -7566,6 +7566,7 @@ end:
 #endif
 }
 
+#if !defined(OPENSSL_NO_CHACHA) && !defined(OPENSSL_NO_POLY1305)
 /*
  * A security callback that keeps TLS_AES_128_GCM_SHA256 off the wire, while
  * leaving it in the configured ciphersuite list.
@@ -7580,6 +7581,7 @@ static int no_aes128gcm_supported_cb(const SSL *ssl, const SSL_CTX *ctx,
         return 0;
     return 1;
 }
+#endif
 
 /*
  * A PSK bound to a SHA-256 cipher is offered, but a security callback drops
