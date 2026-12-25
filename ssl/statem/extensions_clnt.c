@@ -784,7 +784,12 @@ EXT_RETURN tls_construct_ctos_supported_versions(SSL_CONNECTION *s, WPACKET *pkt
     }
     for (currv = max_version; ssl_version_cmp(s, currv, min_version) >= 0;
         isdtls ? currv++ : currv--) {
-        if (!WPACKET_put_bytes_u16(pkt, currv)) {
+        if (!WPACKET_put_bytes_u16(pkt, currv)
+            || (currv == TLS1_3_VERSION && !SSL_IS_QUIC_HANDSHAKE(s)
+                && (!WPACKET_put_bytes_u16(pkt, TLS1_3_VERSION_DRAFT_28)
+                    || !WPACKET_put_bytes_u16(pkt, TLS1_3_VERSION_DRAFT_27)
+                    || !WPACKET_put_bytes_u16(pkt, TLS1_3_VERSION_DRAFT_26)
+                    || !WPACKET_put_bytes_u16(pkt, TLS1_3_VERSION_DRAFT_23)))) {
             SSLfatal(s, SSL_AD_INTERNAL_ERROR, ERR_R_INTERNAL_ERROR);
             return EXT_RETURN_FAIL;
         }
@@ -2310,23 +2315,28 @@ int tls_parse_stoc_supported_versions(SSL_CONNECTION *s, PACKET *pkt,
         return 0;
     }
 
-    /*
-     * The only protocol version we support which is valid in this extension in
-     * a ServerHello is (D)TLSv1.3 therefore we shouldn't be getting anything else.
-     */
-    if ((int)version != version1_3) {
-        SSLfatal(s, SSL_AD_ILLEGAL_PARAMETER,
-            SSL_R_BAD_PROTOCOL_VERSION_NUMBER);
+    /* Only ordinary TLS can negotiate a TLS 1.3 draft. */
+    if ((int)version != version1_3
+        && (SSL_CONNECTION_IS_DTLS(s) || SSL_IS_QUIC_HANDSHAKE(s)
+            || ssl_tls13_version_rank(version) == 0)) {
+        SSLfatal(s, SSL_AD_ILLEGAL_PARAMETER, SSL_R_BAD_PROTOCOL_VERSION_NUMBER);
         return 0;
     }
 
-    /* We ignore this extension for HRRs except to sanity check it */
+    /* ServerHello must confirm the version selected in HelloRetryRequest. */
+    if (context != SSL_EXT_TLS1_3_HELLO_RETRY_REQUEST
+        && s->hello_retry_request != SSL_HRR_NONE
+        && (int)version != s->version_draft) {
+        SSLfatal(s, SSL_AD_ILLEGAL_PARAMETER, SSL_R_BAD_PROTOCOL_VERSION_NUMBER);
+        return 0;
+    }
+    s->version_draft = (int)version;
     if (context == SSL_EXT_TLS1_3_HELLO_RETRY_REQUEST)
         return 1;
 
     /* We just set it here. We validate it in ssl_choose_client_version */
-    s->version = version;
-    if (!ssl_set_record_protocol_version(s, version)) {
+    s->version = version1_3;
+    if (!ssl_set_record_protocol_version(s, version1_3)) {
         SSLfatal(s, SSL_AD_INTERNAL_ERROR, ERR_R_INTERNAL_ERROR);
         return 0;
     }

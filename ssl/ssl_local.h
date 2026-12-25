@@ -1366,6 +1366,8 @@ struct ssl_connection_st {
      * TLS1_3_VERSION, DTLS1_VERSION, DTLS1_2_VERSION, DTLS1_3_VERSION)
      */
     int version;
+    /* Wire version selected in supported_versions for (D)TLS 1.3. */
+    int version_draft;
 
     /*
      * The negotiated version for the connection. Initially PROTO_VERSION_UNSET.
@@ -3240,6 +3242,7 @@ __owur int ssl3_handshake_write(SSL_CONNECTION *s);
 __owur int ssl_allow_compression(SSL_CONNECTION *s);
 
 __owur int ssl_version_cmp(const SSL_CONNECTION *s, int versiona, int versionb);
+__owur int ssl_tls13_version_rank(unsigned int wire_version);
 __owur int ssl_version_supported(const SSL_CONNECTION *s, int version,
     const SSL_METHOD **meth);
 

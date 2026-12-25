@@ -1952,6 +1952,25 @@ static const version_info dtls_version_table[] = {
     { 0, NULL, NULL },
 };
 
+/* Prefer the final TLS 1.3 version, then newer drafts, regardless of order. */
+int ssl_tls13_version_rank(unsigned int wire_version)
+{
+    switch (wire_version) {
+    case TLS1_3_VERSION:
+        return 5;
+    case TLS1_3_VERSION_DRAFT_28:
+        return 4;
+    case TLS1_3_VERSION_DRAFT_27:
+        return 3;
+    case TLS1_3_VERSION_DRAFT_26:
+        return 2;
+    case TLS1_3_VERSION_DRAFT_23:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 /*
  * ssl_method_error - Check whether an SSL_METHOD is enabled.
  *
@@ -2313,10 +2332,12 @@ int ssl_choose_server_version(SSL_CONNECTION *s, CLIENTHELLO_MSG *hello,
         return SSL_R_UNSUPPORTED_PROTOCOL;
 
     if (suppversions->present) {
-        int candidate_vers = 0;
+        unsigned int wire_version;
         const int best_vers_init = SSL_CONNECTION_IS_DTLS(s) ? INT_MAX
                                                              : 0;
         int best_vers = best_vers_init;
+        int best_wire_vers = 0;
+        int best_rank = 0;
         const SSL_METHOD *best_method = NULL;
         PACKET versionslist;
 
@@ -2339,11 +2360,23 @@ int ssl_choose_server_version(SSL_CONNECTION *s, CLIENTHELLO_MSG *hello,
         if (client_version <= SSL3_VERSION)
             return SSL_R_BAD_LEGACY_VERSION;
 
-        while (PACKET_get_net_2(&versionslist, (unsigned int *)&candidate_vers)) {
-            if (candidate_vers <= 0
-                || (best_vers != best_vers_init
-                    && ssl_version_cmp(s, candidate_vers, best_vers) <= 0))
+        while (PACKET_get_net_2(&versionslist, &wire_version)) {
+            int candidate_vers = (int)wire_version;
+            int rank = 0;
+
+            if (candidate_vers == 0)
                 continue;
+            if (!SSL_CONNECTION_IS_DTLS(s) && !SSL_IS_QUIC_HANDSHAKE(s)) {
+                rank = ssl_tls13_version_rank(wire_version);
+                if (rank != 0)
+                    candidate_vers = TLS1_3_VERSION;
+            }
+            if (best_vers != best_vers_init) {
+                int cmp = ssl_version_cmp(s, candidate_vers, best_vers);
+
+                if (cmp < 0 || (cmp == 0 && rank <= best_rank))
+                    continue;
+            }
 #ifndef OPENSSL_NO_SCTP
             /*
              * DTLS 1.3 is not supported over SCTP.  If the client offers
@@ -2356,8 +2389,11 @@ int ssl_choose_server_version(SSL_CONNECTION *s, CLIENTHELLO_MSG *hello,
                     SSL_CONNECTION_GET_SSL(s))))
                 continue;
 #endif
-            if (ssl_version_supported(s, candidate_vers, &best_method))
+            if (ssl_version_supported(s, candidate_vers, &best_method)) {
                 best_vers = candidate_vers;
+                best_wire_vers = (int)wire_version;
+                best_rank = rank;
+            }
         }
         if (PACKET_remaining(&versionslist) != 0) {
             /* Trailing data? */
@@ -2376,12 +2412,14 @@ int ssl_choose_server_version(SSL_CONNECTION *s, CLIENTHELLO_MSG *hello,
                  * This is after a HelloRetryRequest so we better check that we
                  * negotiated (D)TLSv1.3
                  */
-                if (best_vers != version1_3)
+                if (best_vers != version1_3 || best_wire_vers != s->version_draft)
                     return SSL_R_UNSUPPORTED_PROTOCOL;
                 return 0;
             }
             check_for_downgrade(s, best_vers, dgrd);
             s->version = best_vers;
+            if (best_vers == version1_3)
+                s->version_draft = best_wire_vers;
             ssl->method = best_method;
             if (!ssl_set_record_protocol_version(s, best_vers))
                 return ERR_R_INTERNAL_ERROR;
