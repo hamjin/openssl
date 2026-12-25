@@ -533,6 +533,8 @@ struct ssl_method_st {
  */
 #define TLS13_MAX_RESUMPTION_PSK_LENGTH 512
 
+#define SSL_DEFAULT_SESSION_TIMEOUT_SEC (2 * 24 * 60 * 60)
+
 /*-
  * Lets make this into an ASN.1 type structure as follows
  * SSL_SESSION_ID ::= SEQUENCE {

@@ -14001,6 +14001,8 @@ end:
 }
 #endif /* OPENSSL_NO_TLS1_2 */
 
+#define TWO_DAYS_SEC (2 * 24 * 60 * 60)
+
 static int test_session_timeout(int test)
 {
     /*
@@ -14019,6 +14021,7 @@ static int test_session_timeout(int test)
 
     if (!TEST_ptr(ctx = SSL_CTX_new_ex(libctx, NULL, TLS_method()))
         || !TEST_ptr(early = SSL_SESSION_new())
+        || !TEST_long_eq(SSL_SESSION_get_timeout(early), TWO_DAYS_SEC)
         || !TEST_ptr(middle = SSL_SESSION_new())
         || !TEST_ptr(late = SSL_SESSION_new()))
         goto end;
@@ -16914,11 +16917,10 @@ end:
 }
 
 /*
- * Test that the lifetime hint of a TLSv1.3 ticket is no more than 1 week
- * 0 = TLSv1.2
- * 1 = TLSv1.3
- * 2 = DTLSv1.2
- * 3 = DTLSv1.3
+ * Check the default session timeout and the one-week ticket lifetime
+ * limit for (D)TLSv1.3 when the server sets a longer timeout.
+ * Tests 0-3 set a two-week timeout, tests 4-7 use the default.
+ * Each group covers TLSv1.2, TLSv1.3, DTLSv1.2 and DTLSv1.3 in order.
  */
 static int test_ticket_lifetime(int idx)
 {
@@ -16927,12 +16929,14 @@ static int test_ticket_lifetime(int idx)
     int testresult = 0;
     int version;
     const SSL_METHOD *smeth, *cmeth;
-    int testdtls = idx >= 2;
+    int is13 = (idx & 1) != 0;
+    int testdtls = (idx & 2) != 0;
+    int use_default = (idx & 4) != 0;
+    unsigned long hint;
 
     if (testdtls) {
         smeth = DTLS_server_method();
         cmeth = DTLS_client_method();
-        idx -= 2;
     } else {
         smeth = TLS_server_method();
         cmeth = TLS_client_method();
@@ -16941,7 +16945,7 @@ static int test_ticket_lifetime(int idx)
 #define ONE_WEEK_SEC (7 * 24 * 60 * 60)
 #define TWO_WEEK_SEC (2 * ONE_WEEK_SEC)
 
-    if (idx == 0) {
+    if (!is13) {
 #ifdef OPENSSL_NO_TLS1_2
         if (!testdtls) {
             testresult = TEST_skip("TLS 1.2 is disabled.");
@@ -16979,25 +16983,24 @@ static int test_ticket_lifetime(int idx)
             &clientssl, NULL, NULL)))
         goto end;
 
-    /*
-     * Set the timeout to be more than 1 week
-     * make sure the returned value is the default
-     */
-    if (!TEST_long_eq(SSL_CTX_set_timeout(sctx, TWO_WEEK_SEC),
-            SSL_get_default_timeout(serverssl)))
+    if (!TEST_long_eq(SSL_CTX_get_timeout(sctx), TWO_DAYS_SEC)
+        || (!use_default
+            && !TEST_long_eq(SSL_CTX_set_timeout(sctx, TWO_WEEK_SEC), TWO_DAYS_SEC))
+        || !TEST_long_eq(SSL_get_default_timeout(serverssl), TWO_DAYS_SEC))
         goto end;
 
-    if (!TEST_true(create_ssl_connection(serverssl, clientssl, SSL_ERROR_NONE)))
+    if (!TEST_true(create_ssl_connection(serverssl, clientssl, SSL_ERROR_NONE))
+        || !TEST_long_eq(SSL_SESSION_get_timeout(SSL_get_session(clientssl)), TWO_DAYS_SEC)
+        || !TEST_long_eq(SSL_SESSION_get_timeout(SSL_get_session(serverssl)),
+            use_default ? TWO_DAYS_SEC : TWO_WEEK_SEC))
         goto end;
 
-    if (idx == 0) {
-        /* TLSv1.2 uses the set value */
-        if (!TEST_ulong_eq(SSL_SESSION_get_ticket_lifetime_hint(SSL_get_session(clientssl)), TWO_WEEK_SEC))
+    hint = SSL_SESSION_get_ticket_lifetime_hint(SSL_get_session(clientssl));
+    if (is13 && !use_default) {
+        if (!TEST_ulong_le(hint, ONE_WEEK_SEC))
             goto end;
-    } else {
-        /* TLSv1.3 uses the limited value */
-        if (!TEST_ulong_le(SSL_SESSION_get_ticket_lifetime_hint(SSL_get_session(clientssl)), ONE_WEEK_SEC))
-            goto end;
+    } else if (!TEST_ulong_eq(hint, use_default ? TWO_DAYS_SEC : TWO_WEEK_SEC)) {
+        goto end;
     }
     testresult = 1;
 
@@ -20356,7 +20359,7 @@ int setup_tests(void)
 #endif
 #if !defined(OSSL_NO_USABLE_TLS1_3) || !defined(OSSL_NO_USABLE_DTLS1_3)
     ADD_ALL_TESTS(test_sni_tls13, 2);
-    ADD_ALL_TESTS(test_ticket_lifetime, 4);
+    ADD_ALL_TESTS(test_ticket_lifetime, 8);
 #endif
     ADD_TEST(test_inherit_verify_param);
     ADD_TEST(test_set_alpn);

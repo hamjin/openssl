@@ -237,7 +237,7 @@ Header:
   Length = 234
   Inner Content Type = Handshake (22)
     NewSessionTicket, Length=213
-        ticket_lifetime_hint=7200
+        ticket_lifetime_hint=172800
         ticket_age_add=?
         ticket_nonce (len=8): ?
         ticket (len=192): ?
@@ -250,7 +250,7 @@ Header:
   Length = 234
   Inner Content Type = Handshake (22)
     NewSessionTicket, Length=213
-        ticket_lifetime_hint=7200
+        ticket_lifetime_hint=172800
         ticket_age_add=?
         ticket_nonce (len=8): ?
         ticket (len=192): ?
